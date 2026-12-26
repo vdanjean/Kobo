@@ -1,7 +1,7 @@
 #!/bin/sh
 
 export LD_LIBRARY_PATH="/usr/local/AutoShelf:$LD_LIBRARY_PATH"
-PATH="/usr/local/AutoShelf:$PATH"
+PATH="/usr/local/AutoShelf:/usr/local/fbink/bin:$PATH"
 BASE="/mnt/onboard/.addons/autoshelf"
 CONFIGFILE="$BASE/autoshelf.cfg"
 
@@ -36,8 +36,9 @@ ts_input() {
     cat /proc/bus/input/devices > "$tempdir/fifo" &
     while read l; do
 	case "$l" in
-        'N: Name="cyttsp5_mt"') FOUND=1;;
-	'N: Name="Elan Touchscreen"') FOUND=1;;
+        'N: Name="cyttsp5_mt"') FOUND=1;; # Kobo Forma
+	'N: Name="Elan Touchscreen"') FOUND=1;; # Kobo Sage/LibraColor
+	'N: Name="zForce-ir-touch"') FOUND=1;; # Kobo H2O
 	'N: Name='*[Tt]ouch[Ss]creen*) FOUND=2;;
         'H: Handlers='*) EVENT="$(echo "$l" | sed -e 's/.*\(event[0-9]\+\).*/\1/')" ;;
 	'')
@@ -64,22 +65,8 @@ ts_warn() {
 	return
     fi
 
-    for i in $(seq 1 60)
-    do
-        if [ -e /mnt/onboard/.kobo/KoboReader.sqlite ]
-        then
-            break
-        fi
-
-        sleep 1
-	break
-    done
-
-    if [ ! -e /mnt/onboard/.kobo/KoboReader.sqlite ]; then
-	: return
-    fi
-
-cat > /mnt/onboard/AutoShelf-bugreport.txt <<EOF
+    if [ -e /mnt/onboard/.kobo/KoboReader.sqlite ]; then
+	cat > /mnt/onboard/AutoShelf-bugreport.txt <<EOF
 The touchscreen have not been exactly detected.
 To improve AutoShelf, please send the following information to the developpers:
 
@@ -91,6 +78,7 @@ $(cat /mnt/onboard/.kobo/version)
 $(uname -a)
 
 EOF
+    fi
 }
 
 # database escapes
@@ -314,9 +302,27 @@ if [ "$ACTION" == "add" ]
 then
     # prompt mode
     OFF=1
+    # In case several instance of this script is running,
+    # continue only with one
+    mkdir /tmp/autoshelf-run || exit
     rm /tmp/autoshelf-on
-    sleep 2
+    # waiting for /mnt/onboard to be unmounted
+    # I can be long as some udev monitored events occur before asking
+    # confirmation to the user (and the umount occurs after the confirmation)
+    # However, stop if /tmp/autoshelf-run disappears (udev event when USB cable
+    # is removed for example)
+    while [ -d /tmp/autoshelf-run ]; do
+        if ! grep /mnt/onboard /proc/mounts; then
+            break
+        fi
+
+        sleep 1
+    done
+    # /mnt/onboard still present. Aborting.
     grep /mnt/onboard /proc/mounts && exit
+
+    # just to be sure kobo software does all what it wants
+    sleep 2
     fbink -g file="/usr/local/AutoShelf/autoshelf-off.png"
 
     TS_INPUT="$(ts_input)"
@@ -344,14 +350,13 @@ elif [ "$ACTION" != "remove" ]
 then
     # unknown mode
     exit
-elif [ ! -e /tmp/autoshelf-on ]
-then
-    ts_warn
-    # disabled mode
-    exit
 fi
 
-rm /tmp/autoshelf-on
+# ACTION is "remove"
+# In case this script run several times in parallel (concurrent
+# udev trigger action), only one must continue. It will be
+# the one succeeding in removing "/tmp/autoshelf-run"
+rmdir /tmp/autoshelf-run || exit
 
 suspend_nickel autoshelf
 
@@ -367,8 +372,9 @@ done
 
 ts_warn
 
-if [ -e /mnt/onboard/.kobo/KoboReader.sqlite ]
+if [ -e /tmp/autoshelf-on ] && [ -e /mnt/onboard/.kobo/KoboReader.sqlite ]
 then
+    rm /tmp/autoshelf-on
     cfg_logfile="$BASE"/$(config logfile '')
     echo "-------- AutoShelf $(date) --------" | tee -a "$cfg_logfile"
     autoshelf > /tmp/autoshelf.sql
@@ -386,6 +392,8 @@ then
         rm /etc/udev/rules.d/autoshelf.rules
         rm -rf /usr/local/AutoShelf
     fi
+else
+    rm /tmp/autoshelf-on
 fi
 
 resume_nickel autoshelf

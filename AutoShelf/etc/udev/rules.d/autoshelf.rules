@@ -1,2 +1,3 @@
 SUBSYSTEM=="module", DEVPATH=="/module/g_file_storage", RUN+="/usr/local/AutoShelf/autoshelf.sh"
 SUBSYSTEM=="module", DEVPATH=="/module/g_mass_storage", RUN+="/usr/local/AutoShelf/autoshelf.sh"
+KERNEL=="usb_host", RUN+="/usr/local/AutoShelf/autoshelf.sh"
